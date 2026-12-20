@@ -2,12 +2,14 @@
 name: Build SkidGrimRecode
 
 "on":
+  workflow_dispatch:
   push:
     branches:
       - main
       - master
-  pull_request:
-  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -26,15 +28,50 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.8'
+          gradle-version: '8.10.2'
+
+      - name: Extract and Find Project
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/source"
+
+          PROJECT_DIR=""
+
+          if [ -f settings.gradle ] || [ -f settings.gradle.kts ]; then
+            PROJECT_DIR="$GITHUB_WORKSPACE"
+          else
+            ZIP_FILE=$(find . -maxdepth 3 -type f -name "*.zip" | head -n 1)
+
+            if [ -n "$ZIP_FILE" ]; then
+              unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/source"
+            fi
+
+            PROJECT_DIR=$(find "$RUNNER_TEMP/source" -type f \
+              \( -name settings.gradle -o -name settings.gradle.kts \) \
+              -printf '%h\n' | head -n 1)
+
+            if [ -z "$PROJECT_DIR" ]; then
+              PROJECT_DIR=$(find . -mindepth 2 -type f \
+                \( -name settings.gradle -o -name settings.gradle.kts \) \
+                -printf '%h\n' | head -n 1)
+            fi
+          fi
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Gradle project not found!"
+            find . -maxdepth 3 -type f
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Found project: $PROJECT_DIR"
 
       - name: Build
-        run: gradle build --stacktrace --no-daemon
+        run: gradle -p "$PROJECT_DIR" build --no-daemon --stacktrace
 
       - name: Upload JAR
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: SkidGrimRecode-JAR
-          path: build/libs/*.jar
+          path: ${{ env.PROJECT_DIR }}/build/libs/*.jar
           if-no-files-found: error
